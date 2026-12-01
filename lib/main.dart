@@ -1364,6 +1364,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   List<SubtitleItem> _subtitles = [];
   List<SubtitleItem> _subtitlesNl = [];
   List<KaraokeLine> _karaokeLines = [];
+  int _selectedKaraokeIndex = 0;
   bool _isKaraokeSong = false;
   bool _showNlSubtitles = false;
   bool _isFullscreen = false;
@@ -1449,6 +1450,74 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     setState(() {
       _photoVerticalOffset = 0.0;
     });
+  }
+
+  String _formatLrcTimestamp(Duration duration) {
+    final totalMinutes = duration.inMinutes;
+    final mm = totalMinutes.toString().padLeft(2, '0');
+    final ss = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final cs = (duration.inMilliseconds.remainder(1000) ~/ 10).toString().padLeft(2, '0');
+    return '[$mm:$ss.$cs]';
+  }
+
+  String _lyricsFilePathForCurrentSong() {
+    final currentPath = _currentMediaItem?.id;
+    if (currentPath != null && currentPath.isNotEmpty) {
+      final currentSong = audioHandler.playlist.firstWhere(
+        (s) => s.path == currentPath,
+        orElse: () => SongItem(path: '', title: '', artist: '', folderName: ''),
+      );
+      if (currentSong.lyricsPath != null && currentSong.lyricsPath!.isNotEmpty) {
+        return currentSong.lyricsPath!;
+      }
+      if (currentSong.path.isNotEmpty) {
+        final dotIndex = currentSong.path.lastIndexOf('.');
+        final base = dotIndex == -1 ? currentSong.path : currentSong.path.substring(0, dotIndex);
+        return '$base.txt';
+      }
+    }
+    return '';
+  }
+
+  Future<void> _saveKaraokeLinesToFile() async {
+    final targetPath = _lyricsFilePathForCurrentSong();
+    if (targetPath.isEmpty) return;
+
+    final buffer = StringBuffer();
+    for (final line in _karaokeLines) {
+      final cleanText = line.text.trim();
+      if (cleanText.isEmpty) continue;
+      if (line.timestamp != null) {
+        buffer.writeln('${_formatLrcTimestamp(line.timestamp!)} $cleanText');
+      } else {
+        buffer.writeln(cleanText);
+      }
+    }
+
+    try {
+      await File(targetPath).writeAsString(buffer.toString());
+    } catch (e) {
+      debugPrint("Fout bij opslaan karaoketekst naar $targetPath: $e");
+    }
+  }
+
+  Future<void> _stampCurrentLineTimestamp() async {
+    if (_karaokeLines.isEmpty) return;
+    final safeIndex = _selectedKaraokeIndex.clamp(0, _karaokeLines.length - 1);
+    final currentPos = audioHandler._player.position;
+
+    setState(() {
+      final currentLine = _karaokeLines[safeIndex];
+      _karaokeLines[safeIndex] = KaraokeLine(
+        timestamp: currentPos,
+        text: currentLine.text,
+      );
+      if (safeIndex + 1 < _karaokeLines.length) {
+        _selectedKaraokeIndex = safeIndex + 1;
+      }
+    });
+
+    await _saveKaraokeLinesToFile();
   }
 
   String _captionFilePathForPhoto(String photoPath) {
@@ -1623,6 +1692,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _subtitles = [];
     _subtitlesNl = [];
     _karaokeLines = [];
+    _selectedKaraokeIndex = 0;
     _isKaraokeSong = false;
 
     final oldController = _videoController;
@@ -1812,10 +1882,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final hasTimedLines = _karaokeLines.any((l) => l.timestamp != null);
 
     if (!hasTimedLines) {
+      final safeSelected = _selectedKaraokeIndex.clamp(0, _karaokeLines.length - 1);
       return Container(
         margin: const EdgeInsets.only(top: 10),
         padding: const EdgeInsets.all(12),
-        constraints: const BoxConstraints(maxHeight: 165),
+        constraints: const BoxConstraints(maxHeight: 185),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.45),
           borderRadius: BorderRadius.circular(12),
@@ -1824,14 +1895,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
+            Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
-                SizedBox(width: 6),
-                Text(
+                const Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
+                const SizedBox(width: 6),
+                const Text(
                   'Meezingtekst',
                   style: TextStyle(color: Colors.pinkAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 12),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    backgroundColor: Colors.amber.withValues(alpha: 0.16),
+                    foregroundColor: Colors.amberAccent,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.timer, size: 15),
+                  label: const Text('Tijd nu', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  onPressed: _stampCurrentLineTimestamp,
                 ),
               ],
             ),
@@ -1840,12 +1924,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               child: ListView.builder(
                 itemCount: _karaokeLines.length,
                 itemBuilder: (context, index) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Text(
-                      _karaokeLines[index].text,
-                      style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
-                      textAlign: TextAlign.center,
+                  final isSelected = index == safeSelected;
+                  final line = _karaokeLines[index];
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _selectedKaraokeIndex = index;
+                      });
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isSelected ? Colors.amber.withValues(alpha: 0.18) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        line.timestamp != null
+                            ? '${_formatLrcTimestamp(line.timestamp!)} ${line.text}'
+                            : line.text,
+                        style: TextStyle(
+                          color: isSelected ? Colors.amberAccent : Colors.white,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 15,
+                          height: 1.3,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   );
                 },
@@ -1883,14 +1988,32 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           ),
           child: Column(
             children: [
-              const Row(
+              Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
-                  SizedBox(width: 6),
-                  Text(
+                  const Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
+                  const SizedBox(width: 6),
+                  const Text(
                     'Karaoke',
                     style: TextStyle(color: Colors.pinkAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(width: 12),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      backgroundColor: Colors.amber.withValues(alpha: 0.16),
+                      foregroundColor: Colors.amberAccent,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.timer, size: 15),
+                    label: const Text('Tijd nu', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    onPressed: () {
+                      if (activeIdx >= 0) {
+                        _selectedKaraokeIndex = activeIdx;
+                      }
+                      _stampCurrentLineTimestamp();
+                    },
                   ),
                 ],
               ),
@@ -2617,6 +2740,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 }
+
 
 
 
