@@ -56,6 +56,13 @@ class SubtitleItem {
   SubtitleItem({required this.start, required this.end, required this.text});
 }
 
+class KaraokeLine {
+  final Duration? timestamp;
+  final String text;
+
+  KaraokeLine({this.timestamp, required this.text});
+}
+
 class YouTubeLinkItem {
   final String title;
   final String url;
@@ -247,6 +254,8 @@ class SongItem {
   final String? videoPath;
   final String? vttPath;
   final String? vttNlPath;
+  final String? lyricsPath;
+  final bool isKaraoke;
   final String folderName;
   final List<String> slideshowPhotos;
 
@@ -258,6 +267,8 @@ class SongItem {
     this.videoPath,
     this.vttPath,
     this.vttNlPath,
+    this.lyricsPath,
+    this.isKaraoke = false,
     required this.folderName,
     this.slideshowPhotos = const [],
   });
@@ -268,12 +279,14 @@ class _SubfolderData {
   final List<YouTubeLinkItem> links;
   final List<String> photos;
   final bool isPhotoFolder;
+  final bool isKaraokeFolder;
 
   _SubfolderData({
     required this.songs,
     required this.links,
     required this.photos,
     required this.isPhotoFolder,
+    required this.isKaraokeFolder,
   });
 }
 
@@ -283,6 +296,7 @@ class _FolderGroup {
   final List<YouTubeLinkItem> directLinks;
   final List<String> directPhotos;
   final bool isPhotoFolder;
+  final bool isKaraokeFolder;
   final Map<String, _SubfolderData> subfolders;
 
   _FolderGroup({
@@ -291,6 +305,7 @@ class _FolderGroup {
     required this.directLinks,
     required this.directPhotos,
     required this.isPhotoFolder,
+    required this.isKaraokeFolder,
     required this.subfolders,
   });
 
@@ -322,6 +337,8 @@ class _FolderGroup {
       videoPath: song.videoPath,
       vttPath: song.vttPath,
       vttNlPath: song.vttNlPath,
+      lyricsPath: song.lyricsPath,
+      isKaraoke: song.isKaraoke,
       folderName: song.folderName,
       slideshowPhotos: photos,
     );
@@ -394,6 +411,8 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
 
   bool _isPhotoFolderName(String name) => name.toLowerCase() == '_foto';
 
+  bool _isKaraokeFolderName(String name) => name.toLowerCase() == '_karaoke';
+
   bool _isSupportedImagePath(String path) {
     final lower = path.toLowerCase();
     return _imageExtensions.any((ext) => lower.endsWith(ext));
@@ -407,6 +426,27 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
       }
     }
     return null;
+  }
+
+  String? _findLyricsTxtPath(String parentPath, String baseName) {
+    final candidate = File('$parentPath/$baseName.txt');
+    if (candidate.existsSync()) {
+      return candidate.path;
+    }
+    return null;
+  }
+
+  Set<String> _collectSongBaseNames(List<FileSystemEntity> entities) {
+    final Set<String> names = <String>{};
+    for (final entity in entities) {
+      if (entity is File) {
+        final fileName = entity.path.split('/').last;
+        if (fileName.toLowerCase().endsWith('.mp3')) {
+          names.add(fileName.replaceAll(RegExp(r'\.mp3$', caseSensitive: false), '').toLowerCase());
+        }
+      }
+    }
+    return names;
   }
 
   List<SongItem> _getAllSongs() {
@@ -478,9 +518,12 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
     List<String> targetPhotos,
     Set<String> seenPhotoPaths, {
     required bool insidePhotoTree,
+    required bool insideKaraokeTree,
   }) {
     try {
       final subEntities = dir.listSync();
+      final songBaseNames = _collectSongBaseNames(subEntities);
+
       for (var subEntity in subEntities) {
         final name = subEntity.path.split('/').last;
         if (name.startsWith('.')) continue;
@@ -491,6 +534,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
 
           final (artist, title) = _parseSongName(baseName);
           final String? imgPath = _findCoverImagePath(parentPath, baseName);
+          final String? lyricsPath = _findLyricsTxtPath(parentPath, baseName);
 
           final potentialVideo = File('$parentPath/$baseName.mp4');
           String? videoPath = potentialVideo.existsSync() ? potentialVideo.path : null;
@@ -509,10 +553,14 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
             videoPath: videoPath,
             vttPath: vttPath,
             vttNlPath: vttNlPath,
+            lyricsPath: lyricsPath,
+            isKaraoke: insideKaraokeTree || lyricsPath != null,
             folderName: labelName,
           ));
         } else if (subEntity is File && subEntity.path.toLowerCase().endsWith('.txt')) {
-          if (!insidePhotoTree) {
+          final txtBase = name.replaceAll(RegExp(r'\.txt$', caseSensitive: false), '').toLowerCase();
+          final isSongLyricsTxt = songBaseNames.contains(txtBase);
+          if (!insidePhotoTree && !isSongLyricsTxt) {
             targetLinks.addAll(_parseLinksFromTxtFile(subEntity, labelName));
           }
         } else if (subEntity is File && _isSupportedImagePath(subEntity.path)) {
@@ -521,6 +569,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
           }
         } else if (subEntity is Directory) {
           final nextPhotoTree = insidePhotoTree || _isPhotoFolderName(name);
+          final nextKaraokeTree = insideKaraokeTree || _isKaraokeFolderName(name);
           _collectFolderContentsRecursive(
             subEntity,
             '$labelName / $name',
@@ -529,6 +578,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
             targetPhotos,
             seenPhotoPaths,
             insidePhotoTree: nextPhotoTree,
+            insideKaraokeTree: nextKaraokeTree,
           );
         }
       }
@@ -549,6 +599,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
           if (folderName.startsWith('.')) continue;
 
           final isPhotoMainFolder = _isPhotoFolderName(folderName);
+          final isKaraokeMainFolder = _isKaraokeFolderName(folderName);
           List<SongItem> directSongs = [];
           List<YouTubeLinkItem> directLinks = [];
           List<String> directPhotos = [];
@@ -557,6 +608,8 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
 
           try {
             final subEntities = entity.listSync();
+            final songBaseNames = _collectSongBaseNames(subEntities);
+
             for (var subEntity in subEntities) {
               final name = subEntity.path.split('/').last;
               if (name.startsWith('.')) continue;
@@ -566,6 +619,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                 final parentPath = subEntity.parent.path;
                 final (artist, title) = _parseSongName(baseName);
                 final String? imgPath = _findCoverImagePath(parentPath, baseName);
+                final String? lyricsPath = _findLyricsTxtPath(parentPath, baseName);
 
                 final potentialVideo = File('$parentPath/$baseName.mp4');
                 String? videoPath = potentialVideo.existsSync() ? potentialVideo.path : null;
@@ -584,10 +638,14 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                   videoPath: videoPath,
                   vttPath: vttPath,
                   vttNlPath: vttNlPath,
+                  lyricsPath: lyricsPath,
+                  isKaraoke: isKaraokeMainFolder || lyricsPath != null,
                   folderName: folderName,
                 ));
               } else if (subEntity is File && subEntity.path.toLowerCase().endsWith('.txt')) {
-                if (!isPhotoMainFolder) {
+                final txtBase = name.replaceAll(RegExp(r'\.txt$', caseSensitive: false), '').toLowerCase();
+                final isSongLyricsTxt = songBaseNames.contains(txtBase);
+                if (!isPhotoMainFolder && !isSongLyricsTxt) {
                   directLinks.addAll(_parseLinksFromTxtFile(subEntity, folderName));
                 }
               } else if (subEntity is File && _isSupportedImagePath(subEntity.path)) {
@@ -596,6 +654,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                 }
               } else if (subEntity is Directory) {
                 final isPhotoSub = isPhotoMainFolder || _isPhotoFolderName(name);
+                final isKaraokeSub = isKaraokeMainFolder || _isKaraokeFolderName(name);
                 List<SongItem> subSongs = [];
                 List<YouTubeLinkItem> subLinks = [];
                 List<String> subPhotos = [];
@@ -607,6 +666,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                   subPhotos,
                   seenPhotoPaths,
                   insidePhotoTree: isPhotoSub,
+                  insideKaraokeTree: isKaraokeSub,
                 );
                 _sortSongs(subSongs);
                 subPhotos.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
@@ -616,6 +676,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                     links: subLinks,
                     photos: subPhotos,
                     isPhotoFolder: isPhotoSub,
+                    isKaraokeFolder: isKaraokeSub,
                   );
                 }
               }
@@ -643,6 +704,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
               directLinks: directLinks,
               directPhotos: directPhotos,
               isPhotoFolder: isPhotoMainFolder,
+              isKaraokeFolder: isKaraokeMainFolder,
               subfolders: sortedSubfolders,
             );
           }
@@ -798,6 +860,30 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
     );
   }
 
+  IconData _leadingIconForGroup(_FolderGroup group) {
+    if (group.isPhotoFolder) return Icons.photo_library;
+    if (group.isKaraokeFolder) return Icons.mic;
+    return Icons.folder;
+  }
+
+  Color _colorForGroup(_FolderGroup group) {
+    if (group.isPhotoFolder) return Colors.cyanAccent;
+    if (group.isKaraokeFolder) return Colors.pinkAccent;
+    return Colors.amber;
+  }
+
+  IconData _leadingIconForSubfolder(_SubfolderData sub) {
+    if (sub.isPhotoFolder) return Icons.photo_library;
+    if (sub.isKaraokeFolder) return Icons.mic;
+    return Icons.folder_open;
+  }
+
+  Color _colorForSubfolder(_SubfolderData sub) {
+    if (sub.isPhotoFolder) return Colors.cyanAccent;
+    if (sub.isKaraokeFolder) return Colors.pinkAccent;
+    return Colors.amberAccent;
+  }
+
   Widget _buildSlideshowLaunchTile({
     required String title,
     required List<String> photos,
@@ -867,7 +953,11 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
               borderRadius: BorderRadius.circular(4),
               child: Image.file(File(song.imagePath!), width: 40, height: 40, fit: BoxFit.cover),
             )
-          : const Icon(Icons.music_note, size: 30),
+          : Icon(
+              song.isKaraoke ? Icons.mic : Icons.music_note,
+              color: song.isKaraoke ? Colors.pinkAccent : null,
+              size: 30,
+            ),
       title: Text(
         song.title,
         style: TextStyle(
@@ -875,10 +965,15 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
         ),
       ),
-      subtitle: Text(song.artist, style: const TextStyle(color: Colors.grey, fontSize: 11)),
+      subtitle: Text(
+        song.isKaraoke && song.lyricsPath != null
+            ? '${song.artist} · Meezingtekst (.txt)'
+            : (song.isKaraoke ? '${song.artist} · Karaoke' : song.artist),
+        style: const TextStyle(color: Colors.grey, fontSize: 11),
+      ),
       trailing: isSelected && _isPlaying
           ? const Icon(Icons.volume_up, color: Colors.green)
-          : null,
+          : (song.isKaraoke ? const Icon(Icons.mic_none, color: Colors.pinkAccent, size: 18) : null),
       onTap: () {
         if (globalIndex != -1) {
           audioHandler.setPlaylist(allSongs, globalIndex);
@@ -931,8 +1026,8 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
 
                     return ExpansionTile(
                       leading: Icon(
-                        group.isPhotoFolder ? Icons.photo_library : Icons.folder,
-                        color: group.isPhotoFolder ? Colors.cyanAccent : Colors.amber,
+                        _leadingIconForGroup(group),
+                        color: _colorForGroup(group),
                       ),
                       title: Row(
                         children: [
@@ -1010,8 +1105,8 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                             padding: const EdgeInsets.only(left: 16.0),
                             child: ExpansionTile(
                               leading: Icon(
-                                subData.isPhotoFolder ? Icons.photo_library : Icons.folder_open,
-                                color: subData.isPhotoFolder ? Colors.cyanAccent : Colors.amberAccent,
+                                _leadingIconForSubfolder(subData),
+                                color: _colorForSubfolder(subData),
                                 size: 22,
                               ),
                               title: Row(
@@ -1268,6 +1363,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   MediaItem? _currentMediaItem;
   List<SubtitleItem> _subtitles = [];
   List<SubtitleItem> _subtitlesNl = [];
+  List<KaraokeLine> _karaokeLines = [];
+  bool _isKaraokeSong = false;
   bool _showNlSubtitles = false;
   bool _isFullscreen = false;
   bool _fitCoverImages = false;
@@ -1488,9 +1585,45 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     controller.seekTo(Duration(milliseconds: targetMs));
   }
 
+  List<KaraokeLine> _parseLyricsLines(List<String> rawLines) {
+    final List<KaraokeLine> lines = [];
+    final lrcRegex = RegExp(r'^\[(\d{1,2}:\d{2}(?:[.:]\d{1,3})?)\]\s*(.*)$');
+
+    for (var raw in rawLines) {
+      final line = raw.trim();
+      if (line.isEmpty || line.toUpperCase() == 'WEBVTT' || line.startsWith('NOTE')) {
+        continue;
+      }
+      if (line.contains('-->')) {
+        final startStr = line.split('-->').first.trim().split(' ').first;
+        lines.add(KaraokeLine(timestamp: _parseDuration(startStr), text: ''));
+        continue;
+      }
+
+      final match = lrcRegex.firstMatch(line);
+      if (match != null) {
+        final ts = _parseDuration(match.group(1)!.replaceAll(',', '.'));
+        final text = match.group(2)!.trim();
+        if (text.isNotEmpty) {
+          lines.add(KaraokeLine(timestamp: ts, text: text));
+        }
+      } else {
+        if (lines.isNotEmpty && lines.last.timestamp != null && lines.last.text.isEmpty) {
+          lines[lines.length - 1] = KaraokeLine(timestamp: lines.last.timestamp, text: line);
+        } else {
+          lines.add(KaraokeLine(timestamp: null, text: line));
+        }
+      }
+    }
+
+    return lines.where((l) => l.text.trim().isNotEmpty).toList();
+  }
+
   void _loadSongDetails() {
     _subtitles = [];
     _subtitlesNl = [];
+    _karaokeLines = [];
+    _isKaraokeSong = false;
 
     final oldController = _videoController;
     _videoController = null;
@@ -1505,6 +1638,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       (s) => s.path == currentPath,
       orElse: () => SongItem(path: '', title: '', artist: '', folderName: ''),
     );
+
+    _isKaraokeSong = currentSong.isKaraoke;
+
+    if (currentSong.lyricsPath != null) {
+      final lyricsFile = File(currentSong.lyricsPath!);
+      if (lyricsFile.existsSync()) {
+        try {
+          _karaokeLines = _parseLyricsLines(lyricsFile.readAsLinesSync());
+        } catch (e) {
+          debugPrint("Fout bij inlezen karaoketekst ${lyricsFile.path}: $e");
+        }
+      }
+    }
 
     if (currentSong.slideshowPhotos.isNotEmpty) {
       final listChanged = _slideshowPhotos.length != currentSong.slideshowPhotos.length ||
@@ -1633,6 +1779,151 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final minutes = twoDigits(duration.inMinutes.remainder(60));
     final seconds = twoDigits(duration.inSeconds.remainder(60));
     return "$minutes:$seconds";
+  }
+
+  Widget _buildKaraokePanel() {
+    if (!_isKaraokeSong && _karaokeLines.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    if (_karaokeLines.isEmpty) {
+      return Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.pink.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.4)),
+        ),
+        child: const Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.mic, color: Colors.pinkAccent, size: 18),
+            SizedBox(width: 8),
+            Text(
+              'Karaoke-nummer (geen .txt-tekstbestand gevonden)',
+              style: TextStyle(color: Colors.pinkAccent, fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final hasTimedLines = _karaokeLines.any((l) => l.timestamp != null);
+
+    if (!hasTimedLines) {
+      return Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(maxHeight: 165),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
+                SizedBox(width: 6),
+                Text(
+                  'Meezingtekst',
+                  style: TextStyle(color: Colors.pinkAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: ListView.builder(
+                itemCount: _karaokeLines.length,
+                itemBuilder: (context, index) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Text(
+                      _karaokeLines[index].text,
+                      style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                      textAlign: TextAlign.center,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return StreamBuilder<Duration>(
+      stream: audioHandler.positionStream,
+      builder: (context, snapshot) {
+        final position = snapshot.data ?? Duration.zero;
+        int activeIdx = -1;
+        for (int i = 0; i < _karaokeLines.length; i++) {
+          final ts = _karaokeLines[i].timestamp;
+          if (ts != null && position >= ts) {
+            activeIdx = i;
+          } else if (ts != null && position < ts) {
+            break;
+          }
+        }
+
+        final String currentLine = activeIdx >= 0 ? _karaokeLines[activeIdx].text : 'Klaar om mee te zingen...';
+        final String nextLine = (activeIdx + 1 < _karaokeLines.length) ? _karaokeLines[activeIdx + 1].text : '';
+
+        return Container(
+          margin: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.5)),
+          ),
+          child: Column(
+            children: [
+              const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.mic, color: Colors.pinkAccent, size: 16),
+                  SizedBox(width: 6),
+                  Text(
+                    'Karaoke',
+                    style: TextStyle(color: Colors.pinkAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                currentLine,
+                style: const TextStyle(
+                  color: Colors.yellow,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (nextLine.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  nextLine,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildSubtitleOverlay({
@@ -1842,7 +2133,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         width: width,
         height: effectiveHeight,
         color: Colors.grey[800],
-        child: const Icon(Icons.music_note, size: 70, color: Colors.white),
+        child: Icon(
+          _isKaraokeSong ? Icons.mic : Icons.music_note,
+          size: 70,
+          color: _isKaraokeSong ? Colors.pinkAccent : Colors.white,
+        ),
       );
     }
 
@@ -2110,7 +2405,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           icon: const Icon(Icons.keyboard_arrow_down, size: 32),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('Now Playing', style: TextStyle(fontSize: 16)),
+        title: Text(_isKaraokeSong ? 'Karaoke' : 'Now Playing', style: const TextStyle(fontSize: 16)),
         centerTitle: true,
         actions: [
           _buildFitToggleButton(compact: true),
@@ -2236,6 +2531,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        _buildKaraokePanel(),
                         const SizedBox(height: 6),
                         _buildPositionSlider(horizontalPadding: 8.0, labelFontSize: 10),
                       ],
@@ -2259,6 +2555,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 const SizedBox(height: 6),
                 _buildSlideshowControls(),
               ],
+              _buildKaraokePanel(),
               const SizedBox(height: 12),
               SpectrumVisualizer(
                 isPlaying: _isPlaying,
@@ -2320,6 +2617,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 }
+
 
 
 
