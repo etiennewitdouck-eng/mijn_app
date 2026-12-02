@@ -1851,19 +1851,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     return "$minutes:$seconds";
   }
 
-  Widget _buildKaraokePanel() {
+  Widget _buildKaraokePanel({bool fullscreenOverlay = false}) {
     if (!_isKaraokeSong && _karaokeLines.isEmpty) {
       return const SizedBox.shrink();
     }
 
     if (_karaokeLines.isEmpty) {
       return Container(
-        margin: const EdgeInsets.only(top: 10),
-        padding: const EdgeInsets.all(12),
+        margin: EdgeInsets.only(top: fullscreenOverlay ? 0 : 10),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: Colors.pink.withValues(alpha: 0.12),
+          color: Colors.black.withValues(alpha: fullscreenOverlay ? 0.72 : 0.45),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.4)),
+          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.45)),
         ),
         child: const Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1884,13 +1884,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     if (!hasTimedLines) {
       final safeSelected = _selectedKaraokeIndex.clamp(0, _karaokeLines.length - 1);
       return Container(
-        margin: const EdgeInsets.only(top: 10),
+        margin: EdgeInsets.only(top: fullscreenOverlay ? 0 : 10),
         padding: const EdgeInsets.all(12),
-        constraints: const BoxConstraints(maxHeight: 185),
+        constraints: BoxConstraints(maxHeight: fullscreenOverlay ? 150 : 185),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.45),
+          color: Colors.black.withValues(alpha: fullscreenOverlay ? 0.76 : 0.45),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.4)),
+          border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.45)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1946,7 +1946,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         style: TextStyle(
                           color: isSelected ? Colors.amberAccent : Colors.white,
                           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          fontSize: 15,
+                          fontSize: fullscreenOverlay ? 16 : 15,
                           height: 1.3,
                         ),
                         textAlign: TextAlign.center,
@@ -1979,14 +1979,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         final String nextLine = (activeIdx + 1 < _karaokeLines.length) ? _karaokeLines[activeIdx + 1].text : '';
 
         return Container(
-          margin: const EdgeInsets.only(top: 10),
+          margin: EdgeInsets.only(top: fullscreenOverlay ? 0 : 10),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.55),
+            color: Colors.black.withValues(alpha: fullscreenOverlay ? 0.78 : 0.55),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.pinkAccent.withValues(alpha: 0.5)),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -2020,9 +2021,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               const SizedBox(height: 6),
               Text(
                 currentLine,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.yellow,
-                  fontSize: 18,
+                  fontSize: fullscreenOverlay ? 21 : 18,
                   fontWeight: FontWeight.bold,
                 ),
                 textAlign: TextAlign.center,
@@ -2033,9 +2034,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 const SizedBox(height: 4),
                 Text(
                   nextLine,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Colors.white70,
-                    fontSize: 14,
+                    fontSize: fullscreenOverlay ? 16 : 14,
                   ),
                   textAlign: TextAlign.center,
                   maxLines: 1,
@@ -2413,6 +2414,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final hasAnySubtitle = currentSong.vttPath != null || currentSong.vttNlPath != null;
     final hasBothSubtitles = currentSong.vttPath != null && currentSong.vttNlPath != null;
     final hasSlideshow = _slideshowPhotos.isNotEmpty;
+    final showKaraokeInUi = _isKaraokeSong || _karaokeLines.isNotEmpty;
 
     final mediaTitle = _currentMediaItem?.title;
     final mediaArtist = _currentMediaItem?.artist;
@@ -2455,18 +2457,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     onPressed: _resetVerticalPan,
                   ),
                 ),
-              if (hasSlideshow)
+              if (showKaraokeInUi || hasSlideshow)
                 Positioned(
                   bottom: 12,
                   left: 12,
                   right: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: _buildSlideshowControls(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showKaraokeInUi) _buildKaraokePanel(fullscreenOverlay: true),
+                      if (hasSlideshow) ...[
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: _buildSlideshowControls(),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               Positioned(
@@ -2740,8 +2751,5 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 }
-
-
-
 
 
